@@ -27,6 +27,14 @@ type Member = {
   availability: TimeSlot[];
 };
 
+type PublishedMeeting = {
+  id: string;
+  title: string;
+  slot: TimeSlot;
+  createdAt: string;
+  publishedBy: string; // member id
+};
+
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const DAYS = ["週一", "週二", "週三", "週四", "週五"];
@@ -40,6 +48,8 @@ const COLORS = [
   "bg-yellow-500",
   "bg-cyan-500",
 ];
+
+const MEETINGS_KEY = "meet-flow:published-meetings";
 
 const slot = (day: number, hour: number): TimeSlot => `${day}-${hour}`;
 
@@ -227,6 +237,23 @@ export default function MeetFlow() {
   const [newName, setNewName] = useState("");
   const [open, setOpen] = useState(false);
   const [viewId, setViewId] = useState("xiao-liang");
+  const [meetingTitle, setMeetingTitle] = useState<string>("我的會議");
+  const [selectedMeetingSlot, setSelectedMeetingSlot] =
+    useState<TimeSlot | null>(null);
+  const [publishedMeetings, setPublishedMeetings] = useState<
+    PublishedMeeting[]
+  >(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = localStorage.getItem(MEETINGS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as PublishedMeeting[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [copyStatus, setCopyStatus] = useState<string>("");
 
   const me = members.find((m) => m.id === "me")!;
   const others = members.filter((m) => m.id !== "me");
@@ -251,6 +278,52 @@ export default function MeetFlow() {
             }
       )
     );
+  }
+
+  function formatSlot(s: TimeSlot): string {
+    const [dStr, hStr] = s.split("-");
+    const d = Number(dStr);
+    const h = Number(hStr);
+    if (!Number.isFinite(d) || !Number.isFinite(h)) return s;
+    return `${DAYS[d]} ${h}:00–${h + 1}:00`;
+  }
+
+  function publishMeeting() {
+    if (!selectedMeetingSlot) return;
+    // Safety: ensure the selected slot is still common.
+    if (!commonSlots.includes(selectedMeetingSlot)) return;
+
+    const title = meetingTitle.trim() || "Meeting";
+    const meeting: PublishedMeeting = {
+      id: `meeting-${Date.now().toString(36)}`,
+      title,
+      slot: selectedMeetingSlot,
+      createdAt: new Date().toISOString(),
+      publishedBy: "me",
+    };
+
+    setPublishedMeetings((prev) => {
+      const next = [meeting, ...prev].slice(0, 10);
+      try {
+        localStorage.setItem(MEETINGS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+
+    setCopyStatus(`已發布：${meeting.id}`);
+  }
+
+  async function copyMeeting(meeting: PublishedMeeting) {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(meeting, null, 2));
+      setCopyStatus("已複製到剪貼簿");
+      window.setTimeout(() => setCopyStatus(""), 2000);
+    } catch {
+      setCopyStatus("複製失敗（瀏覽器可能不允許剪貼簿）");
+      window.setTimeout(() => setCopyStatus(""), 2500);
+    }
   }
 
   function addMember() {
@@ -300,6 +373,10 @@ export default function MeetFlow() {
             <TabsTrigger value="common" className="gap-1.5 text-sm">
               <CalendarCheck className="w-3.5 h-3.5" />
               共同空閒
+            </TabsTrigger>
+            <TabsTrigger value="meeting" className="gap-1.5 text-sm">
+              <CalendarCheck className="w-3.5 h-3.5" />
+              發佈 meeting
             </TabsTrigger>
           </TabsList>
 
@@ -493,6 +570,114 @@ export default function MeetFlow() {
                 })}
               </div>
             )}
+          </TabsContent>
+
+          {/* ── Tab 5: Create / Publish Meeting ── */}
+          <TabsContent value="meeting">
+            <div className="mb-5">
+              <h2 className="text-base font-semibold">發佈 meeting</h2>
+              <p className="text-sm text-muted-foreground mt-0.5">
+                從「共同空閒」選一個時段，建立 meeting 並產生可複製的分享資訊
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Card>
+                <CardContent className="p-4 flex flex-col gap-4">
+                  <div className="flex flex-col gap-1.5">
+                    <p className="text-sm font-medium">會議名稱</p>
+                    <Input
+                      value={meetingTitle}
+                      onChange={(e) => setMeetingTitle(e.target.value)}
+                      placeholder="例如：團隊同步"
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-2">
+                    <p className="text-sm font-medium">選擇共同空閒時段</p>
+
+                    {commonSlots.length === 0 ? (
+                      <p className="text-sm text-muted-foreground">
+                        目前沒有共同空閒時段，無法發佈 meeting
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {commonSlots.map((s) => {
+                          const active = selectedMeetingSlot === s;
+                          return (
+                            <Button
+                              key={s}
+                              type="button"
+                              variant={active ? "default" : "outline"}
+                              size="sm"
+                              onClick={() => setSelectedMeetingSlot(s)}
+                            >
+                              {formatSlot(s)}
+                            </Button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <Button
+                    type="button"
+                    onClick={publishMeeting}
+                    disabled={
+                      !selectedMeetingSlot ||
+                      !commonSlots.includes(selectedMeetingSlot)
+                    }
+                  >
+                    發佈 meeting
+                  </Button>
+
+                  {copyStatus ? (
+                    <p className="text-sm text-muted-foreground">{copyStatus}</p>
+                  ) : null}
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardContent className="p-4">
+                  <p className="text-sm font-medium mb-3">最近發布</p>
+
+                  {publishedMeetings.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                      尚未發布任何 meeting
+                    </p>
+                  ) : (
+                    <div className="flex flex-col gap-3">
+                      {publishedMeetings.map((m) => (
+                        <div
+                          key={m.id}
+                          className="border border-border rounded-lg p-3 flex flex-col gap-2"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="font-medium truncate">{m.title}</p>
+                              <p className="text-xs text-muted-foreground">
+                                {formatSlot(m.slot)}
+                              </p>
+                            </div>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => copyMeeting(m)}
+                            >
+                              複製
+                            </Button>
+                          </div>
+                          <p className="text-xs text-muted-foreground break-all">
+                            ID: {m.id}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
           </TabsContent>
         </Tabs>
       </main>
